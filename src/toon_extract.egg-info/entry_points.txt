@@ -1,0 +1,2 @@
+[console_scripts]
+toon-extract = toon_extract.cli:main

@@ -1,0 +1,11 @@
+Metadata-Version: 2.4
+Name: toon-extract
+Version: 0.1.0
+Summary: Deterministic PDF table and text extraction to TOON format
+Requires-Python: >=3.11
+Requires-Dist: pdfplumber>=0.11
+Requires-Dist: litellm>=1.40
+Requires-Dist: pydantic>=2.0
+Provides-Extra: dev
+Requires-Dist: pytest; extra == "dev"
+Requires-Dist: fpdf2; extra == "dev"
