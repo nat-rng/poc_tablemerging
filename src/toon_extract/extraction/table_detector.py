@@ -1,118 +1,188 @@
-"""Table detection with strategy cascade: lines -> text -> mixed."""
+"""Table detection using camelot-py (lattice + stream flavors)."""
 
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from pathlib import Path
 
+import camelot
+
+from ..config import ExtractionConfig
 from ..models import BBox, RawTableData
-
-if TYPE_CHECKING:
-    import pdfplumber.page
+from .border_filter import (
+    compute_safe_table_area,
+    detect_page_borders,
+    is_border_table,
+    trim_border_overlap,
+)
 
 logger = logging.getLogger(__name__)
 
-# Strategy definitions: tried in order until one yields results.
-STRATEGIES: list[dict] = [
-    # 1. Bordered tables (most reliable)
-    {
-        "vertical_strategy": "lines",
-        "horizontal_strategy": "lines",
-    },
-    # 2. Borderless tables (text alignment)
-    {
-        "vertical_strategy": "text",
-        "horizontal_strategy": "text",
-        "snap_tolerance": 5,
-        "join_tolerance": 5,
-        "min_words_vertical": 3,
-        "min_words_horizontal": 1,
-    },
-    # 3. Mixed: vertical lines + horizontal text (partial borders)
-    {
-        "vertical_strategy": "lines",
-        "horizontal_strategy": "text",
-        "snap_tolerance": 5,
-        "join_tolerance": 5,
-    },
-]
 
+def _camelot_bbox_to_bbox(
+    camelot_bbox: tuple[float, float, float, float],
+    page_height: float,
+) -> BBox:
+    """Convert camelot's bottom-left-origin bbox to top-left-origin BBox.
 
-def _extract_col_row_positions(table_obj) -> tuple[list[float], list[float]]:
-    """Pull column and row boundary positions from a pdfplumber Table."""
-    # table_obj.cells is a list of (x0, top, x1, bottom) tuples.
-    xs: set[float] = set()
-    ys: set[float] = set()
-    for cell in table_obj.cells:
-        x0, top, x1, bottom = cell
-        xs.update((x0, x1))
-        ys.update((top, bottom))
-    return sorted(xs), sorted(ys)
-
-
-def _table_bbox(table_obj) -> BBox:
+    Camelot bbox: (x0, y0_bottom, x1, y1_top) where y increases upward.
+    Our BBox: (x0, top, x1, bottom) where y increases downward.
+    """
+    x0, y_bottom, x1, y_top = camelot_bbox
     return BBox(
-        x0=table_obj.bbox[0],
-        top=table_obj.bbox[1],
-        x1=table_obj.bbox[2],
-        bottom=table_obj.bbox[3],
+        x0=x0,
+        top=page_height - y_top,
+        x1=x1,
+        bottom=page_height - y_bottom,
+    )
+
+
+def _camelot_table_to_raw(
+    table,
+    page_num: int,
+    page_height: float,
+    method: str,
+) -> RawTableData | None:
+    """Convert a camelot Table object to internal RawTableData.
+
+    Returns None if the table has no usable data.
+    """
+    df = table.df
+    if df.empty:
+        return None
+
+    # Convert DataFrame to grid, replacing empty strings with None
+    grid: list[list[str | None]] = []
+    for _, row in df.iterrows():
+        grid_row: list[str | None] = []
+        for val in row:
+            s = str(val).strip() if val is not None else ""
+            grid_row.append(s if s else None)
+        grid.append(grid_row)
+
+    if not grid or not grid[0]:
+        return None
+
+    bbox = _camelot_bbox_to_bbox(table._bbox, page_height)
+
+    # Extract column and row positions from camelot
+    col_positions = sorted(float(c) for c in table.cols) if hasattr(table, "cols") else []
+    row_positions = sorted(float(r) for r in table.rows) if hasattr(table, "rows") else []
+
+    return RawTableData(
+        grid=grid,
+        bbox=bbox,
+        page_num=page_num,
+        col_positions=col_positions,
+        row_positions=row_positions,
+        extraction_method=method,
+        accuracy=float(table.accuracy) if hasattr(table, "accuracy") else 0.0,
     )
 
 
 def detect_tables(
-    page: pdfplumber.page.Page,
+    pdf_path: str | Path,
     page_num: int,
-    *,
-    snap_tolerance: float = 4.0,
-    join_tolerance: float = 4.0,
+    page_width: float,
+    page_height: float,
+    config: ExtractionConfig,
 ) -> list[RawTableData]:
-    """Detect tables on a single page using a strategy cascade.
+    """Detect tables on a single page using camelot.
 
-    Returns a list of RawTableData, one per detected table.
+    Strategy:
+        1. Detect page borders and compute safe extraction area
+        2. Try lattice mode (bordered tables)
+        3. Try stream mode (borderless tables) as fallback
+        4. Filter border tables and trim overlap artifacts
+        5. Deduplicate overlapping results
+
+    Args:
+        pdf_path: Path to the PDF file.
+        page_num: Zero-based page index.
+        page_width: Page width in PDF points.
+        page_height: Page height in PDF points.
+        config: Extraction configuration.
+
+    Returns:
+        List of RawTableData, one per detected table.
     """
-    for idx, base_settings in enumerate(STRATEGIES):
-        settings = {**base_settings}
-        # Apply caller overrides for tolerance on the first strategy
-        if idx == 0:
-            settings.setdefault("snap_tolerance", snap_tolerance)
-            settings.setdefault("join_tolerance", join_tolerance)
+    pdf_str = str(pdf_path)
+    page_str = str(page_num + 1)  # camelot uses 1-based page numbers
+
+    # Step 1: Detect page borders
+    border_lines = detect_page_borders(
+        pdf_path, page_num,
+        margin=config.border_line_margin,
+        area_ratio=config.border_area_ratio_threshold,
+    )
+    safe_area = compute_safe_table_area(
+        page_width, page_height, border_lines, inset=config.border_inset,
+    )
+
+    results: list[RawTableData] = []
+
+    # Step 2: Try lattice mode (bordered tables)
+    lattice_kwargs = {**config.camelot_lattice_kwargs}
+    if safe_area:
+        lattice_kwargs["table_areas"] = [safe_area]
+
+    try:
+        lattice_tables = camelot.read_pdf(
+            pdf_str, pages=page_str, flavor="lattice", **lattice_kwargs,
+        )
+        for t in lattice_tables:
+            if float(t.accuracy) < config.camelot_accuracy_threshold:
+                logger.debug(
+                    "Page %d: skipping lattice table (accuracy %.1f < %.1f)",
+                    page_num, t.accuracy, config.camelot_accuracy_threshold,
+                )
+                continue
+            raw = _camelot_table_to_raw(t, page_num, page_height, "lattice")
+            if raw is None:
+                continue
+            if is_border_table(raw.bbox, page_width, page_height, config.border_line_margin):
+                continue
+            raw = trim_border_overlap(raw, border_lines, page_height)
+            if raw.grid:  # still has data after trimming
+                results.append(raw)
+    except Exception:
+        logger.debug("Lattice extraction failed on page %d", page_num, exc_info=True)
+
+    # Step 3: Try stream mode if no lattice results (or prefer_lattice is False)
+    if not results or not config.prefer_lattice:
+        stream_kwargs = {**config.camelot_stream_kwargs}
+        if safe_area:
+            stream_kwargs["table_areas"] = [safe_area]
 
         try:
-            tables = page.find_tables(table_settings=settings)
+            stream_tables = camelot.read_pdf(
+                pdf_str, pages=page_str, flavor="stream", **stream_kwargs,
+            )
+            for t in stream_tables:
+                if float(t.accuracy) < config.camelot_accuracy_threshold:
+                    continue
+                raw = _camelot_table_to_raw(t, page_num, page_height, "stream")
+                if raw is None:
+                    continue
+                if is_border_table(raw.bbox, page_width, page_height, config.border_line_margin):
+                    continue
+                # Skip if overlapping with an existing lattice result
+                if any(raw.bbox.overlaps(r.bbox) for r in results):
+                    continue
+                raw = trim_border_overlap(raw, border_lines, page_height)
+                if raw.grid:
+                    results.append(raw)
         except Exception:
-            logger.debug("Strategy %d failed on page %d", idx, page_num, exc_info=True)
-            continue
+            logger.debug("Stream extraction failed on page %d", page_num, exc_info=True)
 
-        if not tables:
-            continue
+    if results:
+        logger.info(
+            "Page %d: found %d table(s) [%s]",
+            page_num,
+            len(results),
+            ", ".join(r.extraction_method for r in results),
+        )
+    else:
+        logger.debug("Page %d: no tables detected", page_num)
 
-        strategy_name = settings.get("vertical_strategy", "?")
-        if settings.get("horizontal_strategy") != strategy_name:
-            strategy_name = "mixed"
-
-        results: list[RawTableData] = []
-        for tbl in tables:
-            grid = tbl.extract()
-            if not grid or not grid[0]:
-                continue
-            col_pos, row_pos = _extract_col_row_positions(tbl)
-            results.append(
-                RawTableData(
-                    grid=grid,
-                    bbox=_table_bbox(tbl),
-                    page_num=page_num,
-                    col_positions=col_pos,
-                    row_positions=row_pos,
-                    strategy_used=strategy_name,
-                )
-            )
-
-        if results:
-            logger.info(
-                "Page %d: found %d table(s) with strategy %d (%s)",
-                page_num, len(results), idx, strategy_name,
-            )
-            return results
-
-    logger.debug("Page %d: no tables detected across all strategies", page_num)
-    return []
+    return results

@@ -2,8 +2,14 @@
 
 from __future__ import annotations
 
+from enum import Enum
+
 from pydantic import BaseModel, Field
 
+
+# ---------------------------------------------------------------------------
+# Table validation (existing)
+# ---------------------------------------------------------------------------
 
 class TableValidationResponse(BaseModel):
     """LLM response for table structure validation."""
@@ -63,3 +69,50 @@ class TableNameResponse(BaseModel):
     """LLM response for TOON array name suggestion."""
 
     name: str = Field(description="camelCase array name for the table")
+
+
+# ---------------------------------------------------------------------------
+# QA agent schemas
+# ---------------------------------------------------------------------------
+
+class QAVerdict(str, Enum):
+    """Outcome of a QA validation pass."""
+    PASS = "pass"
+    FAIL = "fail"
+
+
+class QAIssue(BaseModel):
+    """A single issue found during QA validation."""
+
+    category: str = Field(description="e.g. column_count, merged_cell, hallucination, missing_content")
+    severity: str = Field(description="error or warning")
+    description: str
+    location: str = Field(default="", description="e.g. row 3, col 2")
+
+
+class TableQAResponse(BaseModel):
+    """VLM response for table QA validation."""
+
+    is_valid: bool
+    issues: list[QAIssue] = Field(default_factory=list)
+    corrected_headers: list[str] | None = None
+    corrected_grid: list[list[str]] | None = None
+    confidence: float = 1.0
+
+
+class TextQAResponse(BaseModel):
+    """VLM response for text extraction QA."""
+
+    is_valid: bool
+    issues: list[QAIssue] = Field(default_factory=list)
+    corrected_text: str | None = None
+    confidence: float = 1.0
+
+
+class AssemblyQAResponse(BaseModel):
+    """LLM response for final document assembly QA."""
+
+    is_valid: bool
+    issues: list[QAIssue] = Field(default_factory=list)
+    corrected_document: str | None = None
+    confidence: float = 1.0

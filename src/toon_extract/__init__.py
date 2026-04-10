@@ -1,4 +1,4 @@
-"""toon_extract — Deterministic PDF table and text extraction to TOON format."""
+"""toon_extract — PDF table and text extraction to TOON + Markdown format."""
 
 from .config import ExtractionConfig
 from .pipeline import extract_document

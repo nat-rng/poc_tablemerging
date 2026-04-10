@@ -1,19 +1,19 @@
 [project]
 name = "toon-extract"
-version = "0.1.0"
-description = "Deterministic PDF table and text extraction to TOON format"
+version = "0.2.0"
+description = "PDF table and text extraction to TOON + Markdown format"
 requires-python = ">=3.11"
 dependencies = [
-    "pdfplumber>=0.11",
-    "litellm>=1.40",
+    "camelot-py[base]>=0.11",
+    "pypdfium2>=4.0",
+    "Pillow>=10.0",
+    "requests>=2.31",
     "pydantic>=2.0",
+    "opencv-python-headless>=4.8",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "fpdf2"]
-
-[project.scripts]
-toon-extract = "toon_extract.cli:main"
+dev = ["pytest", "fpdf2", "responses"]
 
 [build-system]
 requires = ["setuptools>=68"]

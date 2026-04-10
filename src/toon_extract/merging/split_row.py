@@ -122,7 +122,8 @@ def repair_split_rows(group: TableGroup) -> TableGroup:
                 page_num=prev.page_num,
                 col_positions=prev.col_positions,
                 row_positions=prev.row_positions,
-                strategy_used=prev.strategy_used,
+                extraction_method=prev.extraction_method,
+                accuracy=prev.accuracy,
             )
 
             if new_curr_grid:
@@ -133,7 +134,8 @@ def repair_split_rows(group: TableGroup) -> TableGroup:
                         page_num=curr.page_num,
                         col_positions=curr.col_positions,
                         row_positions=curr.row_positions,
-                        strategy_used=curr.strategy_used,
+                        extraction_method=curr.extraction_method,
+                        accuracy=curr.accuracy,
                     )
                 )
         else:

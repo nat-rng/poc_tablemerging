@@ -1,13 +1,12 @@
-"""LLM-based validation and correction via litellm."""
+"""LLM-based validation and correction via direct HTTP requests."""
 
 from __future__ import annotations
 
 import json
 import logging
 
-import litellm
-
 from ..config import ExtractionConfig
+from ..llm_client import call_llm
 from ..models import Cell, CellSpan, TableGrid
 from .prompts import (
     TABLE_NAMING_SYSTEM,
@@ -20,40 +19,15 @@ from .schemas import TableNameResponse, TableValidationResponse
 logger = logging.getLogger(__name__)
 
 
-def _call_llm(
+def _call_llm_validated(
     system: str,
     user: str,
     config: ExtractionConfig,
-    response_model: type | None = None,
+    json_mode: bool = False,
 ) -> str | None:
-    """Make an LLM call via litellm. Returns raw content string or None on failure."""
-    kwargs: dict = {
-        "model": config.llm_model,
-        "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
-        ],
-        "temperature": config.llm_temperature,
-        "max_tokens": 4096,
-        "timeout": config.llm_timeout,
-    }
-
-    # Use JSON mode for structured output
-    if response_model is not None:
-        kwargs["response_format"] = {"type": "json_object"}
-
-    for attempt in range(config.llm_max_retries + 1):
-        try:
-            response = litellm.completion(**kwargs)
-            content = response.choices[0].message.content
-            return content
-        except Exception:
-            logger.warning(
-                "LLM call failed (attempt %d/%d)",
-                attempt + 1, config.llm_max_retries + 1,
-                exc_info=True,
-            )
-    return None
+    """Make an LLM call via HTTP client. Returns raw content or None."""
+    response_format = {"type": "json_object"} if json_mode else None
+    return call_llm(system, user, config, response_format=response_format)
 
 
 # ---------------------------------------------------------------------------
@@ -133,7 +107,7 @@ def validate_table(
         confidence=f"{table.confidence:.2f}",
     )
 
-    raw = _call_llm(TABLE_VALIDATION_SYSTEM, user_msg, config, TableValidationResponse)
+    raw = _call_llm_validated(TABLE_VALIDATION_SYSTEM, user_msg, config, json_mode=True)
     if raw is None:
         logger.warning("LLM validation failed, using raw extraction")
         return table
@@ -202,14 +176,13 @@ def suggest_table_name(
         context_after=context_after[:200],
     )
 
-    raw = _call_llm(TABLE_NAMING_SYSTEM, user_msg, config, TableNameResponse)
+    raw = _call_llm_validated(TABLE_NAMING_SYSTEM, user_msg, config, json_mode=True)
     if raw is None:
         return "table"
 
     try:
         result = TableNameResponse.model_validate_json(raw)
         name = result.name.strip()
-        # Sanitize: ensure valid identifier, camelCase
         if name and name[0].isalpha() and name.isidentifier():
             return name
     except Exception:

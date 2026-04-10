@@ -32,7 +32,7 @@ def _make_table(
         page_num=page_num,
         col_positions=col_positions,
         row_positions=[top, top + 20, bottom],
-        strategy_used="lines",
+        extraction_method="lattice",
     )
 
 

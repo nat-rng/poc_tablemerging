@@ -1,4 +1,8 @@
-"""Reconstruct merged cells (colspan/rowspan) from pdfplumber's None-grid."""
+"""Reconstruct merged cells (colspan/rowspan) from the None-grid.
+
+Works with both camelot and pdfplumber output — empty strings from camelot
+are normalized to None in the table_detector conversion step.
+"""
 
 from __future__ import annotations
 

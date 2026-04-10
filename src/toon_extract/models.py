@@ -55,6 +55,21 @@ class BBox:
 
 
 # ---------------------------------------------------------------------------
+# Border line (for border detection)
+# ---------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class BorderLine:
+    """A detected page border line."""
+
+    x0: float
+    y0: float
+    x1: float
+    y1: float
+    orientation: str  # "horizontal" or "vertical"
+
+
+# ---------------------------------------------------------------------------
 # Cell-level
 # ---------------------------------------------------------------------------
 
@@ -85,14 +100,16 @@ class Cell:
 
 @dataclass
 class RawTableData:
-    """Direct output from pdfplumber before post-processing."""
+    """Direct output from camelot before post-processing."""
 
     grid: list[list[str | None]]
     bbox: BBox
     page_num: int
     col_positions: list[float]
     row_positions: list[float]
-    strategy_used: str  # "lines", "text", or "mixed"
+    extraction_method: str  # "lattice" or "stream"
+    accuracy: float = 0.0
+    has_overspill: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -123,7 +140,7 @@ class BlockType(Enum):
 
 @dataclass
 class TextBlock:
-    """A contiguous block of non-table text."""
+    """A contiguous block of non-table text (markdown-formatted)."""
 
     text: str
     bbox: BBox
@@ -142,9 +159,46 @@ class PageContent:
 
 
 @dataclass
+class Section:
+    """A document section identified by hierarchical numbering (e.g., 2.4.1).
+
+    Sections form a tree: section 2.4 has children 2.4.1, 2.4.2, etc.
+    Content (text blocks and tables) is assigned to the section it falls within.
+    """
+
+    number: str               # e.g., "2.4.1"
+    title: str                # e.g., "Requirements Analysis"
+    level: int                # depth: 1 for "2", 2 for "2.4", 3 for "2.4.1"
+    page_num: int             # page where the heading was found
+    sort_key: float           # page_num * 10000 + bbox.top for ordering
+    text_blocks: list[TextBlock] = field(default_factory=list)
+    tables: list[tuple[TableGrid, str, float]] = field(default_factory=list)  # (grid, name, sort_key)
+    children: list[Section] = field(default_factory=list)
+
+    def is_parent_of(self, other_number: str) -> bool:
+        """Check if this section is a parent of the given section number.
+
+        E.g., "2.4" is parent of "2.4.1", "2.4.1.1", but not "2.5" or "3.1".
+        """
+        return other_number.startswith(self.number + ".")
+
+    def has_subsections(self) -> bool:
+        return len(self.children) > 0
+
+    def all_descendants(self) -> list[Section]:
+        """Return all descendants (children, grandchildren, etc.) in order."""
+        result: list[Section] = []
+        for child in self.children:
+            result.append(child)
+            result.extend(child.all_descendants())
+        return result
+
+
+@dataclass
 class Document:
     """Full document extraction result."""
 
     pages: list[PageContent]
     tables: list[TableGrid] = field(default_factory=list)
     text_blocks: list[TextBlock] = field(default_factory=list)
+    sections: list[Section] = field(default_factory=list)

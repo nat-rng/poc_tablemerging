@@ -200,5 +200,6 @@ def merge_grids(group: TableGroup) -> RawTableData:
         page_num=base.page_num,
         col_positions=base.col_positions,
         row_positions=base.row_positions,  # from first fragment
-        strategy_used=base.strategy_used,
+        extraction_method=base.extraction_method,
+        accuracy=base.accuracy,
     )

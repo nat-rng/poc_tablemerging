@@ -92,7 +92,8 @@ def clean_repeated_headers(
                     page_num=frag.page_num,
                     col_positions=frag.col_positions,
                     row_positions=frag.row_positions,
-                    strategy_used=frag.strategy_used,
+                    extraction_method=frag.extraction_method,
+                    accuracy=frag.accuracy,
                 )
             )
         else:

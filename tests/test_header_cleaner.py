@@ -12,7 +12,7 @@ def _make_frag(grid: list[list[str | None]], page: int = 0) -> RawTableData:
     return RawTableData(
         grid=grid, bbox=DUMMY_BBOX, page_num=page,
         col_positions=[0, 50, 100], row_positions=[0, 10, 20],
-        strategy_used="lines",
+        extraction_method="lattice",
     )
 
 
